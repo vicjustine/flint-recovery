@@ -1,0 +1,61 @@
+name: Recover settlement publication
+run-name: Settlement / ${{ inputs.mode }}
+
+on: 
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Publication scenario
+        type: choice
+        options: [transient, corrupt, clean]
+        default: transient
+
+permissions: 
+  contents: read
+
+jobs:
+  build:
+    name: Build checkpoint
+    runs-on: ubuntu-latest
+    outputs:
+      checkpoint: ${{ steps.key.outputs.name }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: key
+        run: echo "name=checkpoint-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - name: Snapshot settlements
+        env: 
+          MODE: ${{ inputs.mode }}
+        run: |
+          python3 scripts/settlement.py build "$MODE" "$GITHUB_RUN_ATTEMPT" \
+            "$GITHUB_RUN_ID" checkpoint "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with: 
+          name: ${{ steps.key.outputs.name }}
+          path: checkpoint/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish: 
+    name: Verify and publish
+    needs: build
+    runs-on: ubuntu-latest
+    steps: 
+      - uses: actions/checkout@v4
+      - name: Restore producer checkpoint
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.checkpoint }}
+          path: checkpoint
+      - name: Check digest and publish
+        env:
+          MODE: ${{ inputs.mode }}
+        run: |
+          python3 scripts/settlement.py publish "$MODE" "$GITHUB_RUN_ATTEMPT" \
+            "$GITHUB_RUN_ID" checkpoint "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: receipt-${{ github.run_attempt }}
+          path: receipt.json
+          if-no-files-found: error
+          retention-days: 7
